@@ -1,0 +1,102 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: contextwatch-postgres
+    env_file: .env
+    environment:
+      POSTGRES_USER: contextwatch
+      POSTGRES_PASSWORD: contextwatch
+      POSTGRES_DB: contextwatch
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/init-pgvector.sql:/docker-entrypoint-initdb.d/init-pgvector.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U contextwatch -d contextwatch"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: contextwatch-app
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://contextwatch:contextwatch@postgres:5432/contextwatch
+      SYNC_DATABASE_URL: postgresql://contextwatch:contextwatch@postgres:5432/contextwatch
+<<<<<<< HEAD
+      NEO4J_URI: bolt://neo4j:7687
+    depends_on:
+      postgres:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+=======
+    depends_on:
+      postgres:
+        condition: service_healthy
+>>>>>>> ca0c33c (fyp0)
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./src:/app/src
+      - ./artifacts:/app/artifacts
+    command: >
+      bash -c "alembic -c /app/alembic.ini upgrade head &&
+               exec python -m uvicorn contextwatch.api.main:app --host 0.0.0.0 --port 8000 --reload"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    restart: unless-stopped
+
+  streamlit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: contextwatch-streamlit
+    env_file: .env
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      API_BASE_URL: http://app:8000
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./streamlit_app:/app/streamlit_app
+    command: bash -c "streamlit run streamlit_app/app.py --server.address 0.0.0.0 --server.port 8501"
+    restart: unless-stopped
+
+<<<<<<< HEAD
+  neo4j:
+    image: neo4j:5
+    container_name: contextwatch-neo4j
+    environment:
+      NEO4J_AUTH: neo4j/contextwatch
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - neo4j_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:7474 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  neo4j_data:
+=======
+volumes:
+  pgdata:
+>>>>>>> ca0c33c (fyp0)

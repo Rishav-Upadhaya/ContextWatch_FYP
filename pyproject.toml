@@ -1,0 +1,55 @@
+[project]
+name = "contextwatch"
+version = "0.1.0"
+description = "AI-powered anomaly detection and classification system for MCP/A2A logs."
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+
+dependencies = [
+    "numpy",
+    "scikit-learn",
+    "fastapi",
+    "uvicorn[standard]",
+    "sqlalchemy[asyncio]",
+    "asyncpg",
+    "alembic",
+    "pydantic",
+    "pydantic-settings",
+    "pgvector",
+<<<<<<< HEAD
+    "neo4j>=5.0.0",
+=======
+>>>>>>> ca0c33c (fyp0)
+    "requests",
+    "torch",
+    "transformers",
+    "streamlit",
+    "plotly",
+<<<<<<< HEAD
+    "pyvis",
+=======
+>>>>>>> ca0c33c (fyp0)
+    "pytest",
+    "pytest-asyncio",
+    "httpx",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff",
+    "black",
+    "mypy",
+]
+
+[project.scripts]
+contextwatch = "contextwatch.api.main:app"
+
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+markers = [
+    "integration: marks tests that require the live Docker stack",
+]

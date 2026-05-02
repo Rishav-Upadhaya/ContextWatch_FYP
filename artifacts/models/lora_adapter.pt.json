@@ -1,0 +1,21 @@
+{
+  "base_model_name": "google/bert_uncased_L-2_H-128_A-2",
+  "lora_config": {
+    "r": 8,
+    "alpha": 16.0,
+    "dropout": 0.1,
+    "target_modules": [
+      "query",
+      "value"
+    ]
+  },
+  "labels": [
+    "NORMAL",
+    "TOOL_HALLUCINATION",
+    "CONTEXT_POISONING",
+    "DELEGATION_CHAIN_FAILURE",
+    "REGISTRY_OVERFLOW"
+  ],
+  "max_seq_len": 128,
+  "hidden_size": 128
+}
