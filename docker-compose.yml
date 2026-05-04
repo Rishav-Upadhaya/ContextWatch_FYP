@@ -28,18 +28,12 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://contextwatch:contextwatch@postgres:5432/contextwatch
       SYNC_DATABASE_URL: postgresql://contextwatch:contextwatch@postgres:5432/contextwatch
-<<<<<<< HEAD
       NEO4J_URI: bolt://neo4j:7687
     depends_on:
       postgres:
         condition: service_healthy
       neo4j:
         condition: service_healthy
-=======
-    depends_on:
-      postgres:
-        condition: service_healthy
->>>>>>> ca0c33c (fyp0)
     ports:
       - "8000:8000"
     volumes:
@@ -74,7 +68,6 @@ services:
     command: bash -c "streamlit run streamlit_app/app.py --server.address 0.0.0.0 --server.port 8501"
     restart: unless-stopped
 
-<<<<<<< HEAD
   neo4j:
     image: neo4j:5
     container_name: contextwatch-neo4j
@@ -96,7 +89,3 @@ services:
 volumes:
   pgdata:
   neo4j_data:
-=======
-volumes:
-  pgdata:
->>>>>>> ca0c33c (fyp0)

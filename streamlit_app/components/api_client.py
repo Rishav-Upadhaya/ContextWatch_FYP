@@ -74,13 +74,10 @@ class APIClient:
         """GET /api/v1/logs/{log_id}."""
         return self._get(f"/api/v1/logs/{log_id}")
 
-<<<<<<< HEAD
     def get_rca(self, log_id: str) -> tuple[dict[str, Any] | None, str | None]:
         """GET /api/v1/rca/{log_id}"""
         return self._get(f"/api/v1/rca/{log_id}")
 
-=======
->>>>>>> ca0c33c (fyp0)
     def _get(self, path: str, params: dict[str, Any] | None = None) -> tuple[Any, str | None]:
         """Internal GET with error handling."""
         try:

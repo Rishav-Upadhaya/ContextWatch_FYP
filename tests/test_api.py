@@ -5,10 +5,6 @@ from __future__ import annotations
 import json
 from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
-<<<<<<< HEAD
-=======
-from contextlib import asynccontextmanager
->>>>>>> ca0c33c (fyp0)
 
 import pytest
 from httpx import AsyncClient, ASGITransport
@@ -105,7 +101,6 @@ async def test_health_endpoint_returns_ok():
     """Test that the health endpoint returns 200 with model_loaded=True."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         with patch("contextwatch.api.main.get_classifier") as mock_get_classifier:
-<<<<<<< HEAD
             with patch("contextwatch.api.main.get_graph_driver", new=AsyncMock(return_value=None)):
                 mock_classifier = MagicMock()
                 mock_classifier.is_loaded = True
@@ -121,21 +116,6 @@ async def test_health_endpoint_returns_ok():
                 data = response.json()
                 assert data["success"] is True
                 assert "neo4j_connected" in data["data"]
-=======
-            mock_classifier = MagicMock()
-            mock_classifier.is_loaded = True
-            mock_classifier.health.return_value = {
-                "model_loaded": True,
-                "base_model": "google/bert_uncased_L-2_H-128_A-2",
-                "adapter_path": "artifacts/models/lora_adapter.pt",
-            }
-            mock_get_classifier.return_value = mock_classifier
-
-            response = await client.get("/api/v1/health")
-            assert response.status_code == 200
-            data = response.json()
-            assert data["success"] is True
->>>>>>> ca0c33c (fyp0)
 
 
 @pytest.mark.asyncio
@@ -515,7 +495,6 @@ async def test_all_responses_use_envelope_format():
     """Test that all responses follow the standard envelope format."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         with patch("contextwatch.api.main.get_classifier") as mock_get_classifier:
-<<<<<<< HEAD
             with patch("contextwatch.api.main.get_graph_driver", new=AsyncMock(return_value=None)):
                 mock_classifier = MagicMock()
                 mock_classifier.is_loaded = True
@@ -531,22 +510,6 @@ async def test_all_responses_use_envelope_format():
                 assert "success" in data
                 assert "data" in data
                 assert "error" in data
-=======
-            mock_classifier = MagicMock()
-            mock_classifier.is_loaded = True
-            mock_classifier.health.return_value = {
-                "model_loaded": True,
-                "base_model": "google/bert_uncased_L-2_H-128_A-2",
-                "adapter_path": "artifacts/models/lora_adapter.pt",
-            }
-            mock_get_classifier.return_value = mock_classifier
-
-            response = await client.get("/api/v1/health")
-            data = response.json()
-            assert "success" in data
-            assert "data" in data
-            assert "error" in data
->>>>>>> ca0c33c (fyp0)
 
 
 # Helper to yield an AsyncMock session from an async generator dependency

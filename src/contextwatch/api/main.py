@@ -12,16 +12,10 @@ from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from contextwatch.api.routes import jobs, logs, stats
-<<<<<<< HEAD
 from contextwatch.api.routes import rca
 from contextwatch.core.classifier import get_classifier
 from contextwatch.db.graph import close_graph_driver, get_graph_driver, init_graph_constraints
 from contextwatch.db.session import AsyncSessionLocal
-=======
-from contextwatch.core.classifier import get_classifier
-from contextwatch.core.config import settings
-from contextwatch.db.session import AsyncSessionLocal, get_db
->>>>>>> ca0c33c (fyp0)
 
 __all__ = ["app", "create_app"]
 
@@ -40,7 +34,6 @@ async def lifespan(app: FastAPI):
 	except Exception:
 		logger.exception("Classifier failed to load during startup; continuing in degraded mode")
 
-<<<<<<< HEAD
 	neo4j_ok = await init_graph_constraints()
 	if neo4j_ok:
 		logger.info("Neo4j KG ready")
@@ -51,11 +44,6 @@ async def lifespan(app: FastAPI):
 	yield
 
 	await close_graph_driver()
-=======
-	logger.info("Application ready.")
-	yield
-
->>>>>>> ca0c33c (fyp0)
 	logger.info("ContextWatch shutting down...")
 
 
@@ -79,21 +67,15 @@ def create_app() -> FastAPI:
 	app.include_router(logs.router)
 	app.include_router(jobs.router)
 	app.include_router(stats.router)
-<<<<<<< HEAD
 	# RCA route (per-log root cause analysis)
 	app.include_router(rca.router, prefix="/api/v1", tags=["rca"])
-=======
->>>>>>> ca0c33c (fyp0)
 
 	@app.get("/api/v1/health", tags=["Health"])
 	async def health_check() -> JSONResponse:
 		"""Check database connectivity and return health status."""
 		classifier = get_classifier()
 		db_ok = False
-<<<<<<< HEAD
 		neo4j_ok = False
-=======
->>>>>>> ca0c33c (fyp0)
 		try:
 			async with AsyncSessionLocal() as session:
 				await session.execute(text("SELECT 1"))
@@ -101,7 +83,6 @@ def create_app() -> FastAPI:
 		except Exception:  # pragma: no cover - defensive for infra issues
 			pass
 
-<<<<<<< HEAD
 		try:
 			driver = await get_graph_driver()
 			if driver is not None:
@@ -112,19 +93,12 @@ def create_app() -> FastAPI:
 
 		return JSONResponse(
 			status_code=200,
-=======
-		return JSONResponse(
-			status_code=200 if (db_ok and classifier.is_loaded) else 503,
->>>>>>> ca0c33c (fyp0)
 			content={
 				"success": True,
 				"data": {
 					"status": "ok" if (db_ok and classifier.is_loaded) else "degraded",
 					"db_connected": db_ok,
-<<<<<<< HEAD
 					"neo4j_connected": neo4j_ok,
-=======
->>>>>>> ca0c33c (fyp0)
 					**classifier.health(),
 				},
 				"error": None,

@@ -9,10 +9,6 @@ GET  /api/v1/logs/{id}     — get single log by UUID
 
 from __future__ import annotations
 
-<<<<<<< HEAD
-=======
-import json
->>>>>>> ca0c33c (fyp0)
 import logging
 import uuid
 
@@ -35,10 +31,7 @@ router = APIRouter(prefix="/api/v1/logs", tags=["Logs"])
 @router.post("/single", status_code=201)
 async def classify_single(
 	body: LogInput,
-<<<<<<< HEAD
 	background_tasks: BackgroundTasks,
-=======
->>>>>>> ca0c33c (fyp0)
 	db: AsyncSession = Depends(get_db),
 	classifier: ClassifierService = Depends(get_classifier),
 ) -> JSONResponse:
@@ -75,7 +68,6 @@ async def classify_single(
 			"batch_job_id": None,
 		}
 	)
-<<<<<<< HEAD
 	session_id = body.raw_log.get("session_id") or body.session_id or "unknown"
 	background_tasks.add_task(
 		classifier.classify_and_persist,
@@ -84,8 +76,6 @@ async def classify_single(
 		session_id=session_id,
 		timestamp=log.log_timestamp,
 	)
-=======
->>>>>>> ca0c33c (fyp0)
 
 	return JSONResponse(
 		status_code=201,
@@ -120,11 +110,7 @@ async def classify_batch(
 		)
 
 	content = await file.read()
-<<<<<<< HEAD
 	lines = [line.strip() for line in content.decode("utf-8").splitlines() if line.strip()]
-=======
-	lines = [l.strip() for l in content.decode("utf-8").splitlines() if l.strip()]
->>>>>>> ca0c33c (fyp0)
 
 	job_repo = BatchJobRepository(db)
 	job = await job_repo.create(file_name=file.filename, total_logs=len(lines))
@@ -162,7 +148,6 @@ async def _process_batch(
 			try:
 				raw_log = parse_log_payload(line)
 				result = classifier.classify(raw_log)
-<<<<<<< HEAD
 				log = await log_repo.create(
 					{
 						"raw_log": raw_log,
@@ -183,17 +168,6 @@ async def _process_batch(
 					session_id=raw_log.get("session_id") or "unknown",
 					timestamp=log.log_timestamp,
 				)
-=======
-				await log_repo.create(
-					{
-						**result,
-						"raw_log": raw_log,
-						"session_id": raw_log.get("session_id"),
-						"log_timestamp": None,
-						"batch_job_id": job_id,
-					}
-				)
->>>>>>> ca0c33c (fyp0)
 				await job_repo.increment_processed(job_id, success=True)
 			except Exception as e:
 				logger.warning(f"Batch job {job_id}: failed to process line — {e}")
@@ -236,11 +210,7 @@ async def list_logs(
 		offset,
 		batch_job_id=batch_job_id,
 	)
-<<<<<<< HEAD
 	items = [LogResponse.model_validate(log).model_dump(mode="json") for log in logs]
-=======
-	items = [LogResponse.model_validate(l).model_dump(mode="json") for l in logs]
->>>>>>> ca0c33c (fyp0)
 	return JSONResponse(
 		content={"success": True, "data": {"total": total, "items": items}, "error": None}
 	)

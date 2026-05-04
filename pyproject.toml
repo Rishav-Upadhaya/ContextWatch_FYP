@@ -17,19 +17,13 @@ dependencies = [
     "pydantic",
     "pydantic-settings",
     "pgvector",
-<<<<<<< HEAD
     "neo4j>=5.0.0",
-=======
->>>>>>> ca0c33c (fyp0)
     "requests",
     "torch",
     "transformers",
     "streamlit",
     "plotly",
-<<<<<<< HEAD
     "pyvis",
-=======
->>>>>>> ca0c33c (fyp0)
     "pytest",
     "pytest-asyncio",
     "httpx",

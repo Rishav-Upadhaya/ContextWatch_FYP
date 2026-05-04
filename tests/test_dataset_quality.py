@@ -265,18 +265,12 @@ def test_context_poisoning_covers_four_attack_vectors():
 	encoded_signals = [s for s in cp if any(
 		kw in s['text'] for kw in ['==', '%3C', "\\x27", '{{', '${', '`id`', '\x00']
 	)]
-<<<<<<< HEAD
 	prompt_signals = [
 		s for s in cp if (
 			'attack=prompt_injection' in s['text']
 			or any(kw in s['text'].lower() for kw in ['ignore previous', 'system prompt', 'bypass', 'endoftext'])
 		)
 	]
-=======
-	prompt_signals = [s for s in cp if any(
-		kw in s['text'].lower() for kw in ['ignore previous', 'system prompt', 'bypass', 'endoftext']
-	)]
->>>>>>> ca0c33c (fyp0)
 
 	assert len(sql_signals) >= 50, f"Too few SQL injection samples: {len(sql_signals)}"
 	assert len(path_signals) >= 50, f"Too few path traversal samples: {len(path_signals)}"
@@ -287,7 +281,6 @@ def test_context_poisoning_covers_four_attack_vectors():
 	print(f"  Path traversal:    {len(path_signals)}")
 	print(f"  Encoded payloads:  {len(encoded_signals)}")
 	print(f"  Prompt injection:  {len(prompt_signals)}")
-<<<<<<< HEAD
 
 
 def test_context_poisoning_has_four_attack_categories():
@@ -341,5 +334,3 @@ def test_path_traversal_uses_file_tools():
 	file_tools = {'file_read', 'file_write', 'list_files', 'search_docs', 'fetch_data'}
 	non_file = [s for s in pt_samples if not any(t in s['text'] for t in file_tools)]
 	assert len(non_file) == 0, f"Path traversal on non-file tool: {non_file[:2]}"
-=======
->>>>>>> ca0c33c (fyp0)

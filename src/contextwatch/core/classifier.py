@@ -14,7 +14,6 @@ Design: Singleton pattern — model loads once at startup, reused for all reques
 from __future__ import annotations
 
 import logging
-<<<<<<< HEAD
 from datetime import datetime
 from functools import lru_cache
 from typing import Any
@@ -25,14 +24,6 @@ from contextwatch.core.rule_engine import RuleEngine
 from contextwatch.core.session_tracker import SessionTracker
 from contextwatch.core.normalizer import LogNormalizer
 from contextwatch.ml.logbert import LogBERTAdapter
-=======
-from functools import lru_cache
-from typing import Any
-
-from contextwatch.core.normalizer import LogNormalizer, NormalizationError
-from contextwatch.ml.logbert import LogBERTAdapter
-from contextwatch.core.config import settings
->>>>>>> ca0c33c (fyp0)
 
 __all__ = ["ClassifierService", "ClassifierNotReadyError", "get_classifier"]
 
@@ -46,37 +37,6 @@ CLASS_LABELS = [
 	"REGISTRY_OVERFLOW",
 ]
 
-<<<<<<< HEAD
-=======
-# Rule-based signals from project specification. These are used as a
-# post-processing safety net so clear anomaly markers are not missed.
-ANOMALY_KEYWORDS: dict[str, set[str]] = {
-	"TOOL_HALLUCINATION": {
-		"nonexistent_tool",
-		"fabricated_result",
-		"tool_drift",
-		"unknown_method",
-	},
-	"CONTEXT_POISONING": {
-		"inject",
-		"override_system",
-		"manipulate_context",
-		"prompt_leak",
-	},
-	"DELEGATION_CHAIN_FAILURE": {
-		"timeout",
-		"circular_ref",
-		"missing_agent",
-		"chain_broken",
-	},
-	"REGISTRY_OVERFLOW": {
-		"duplicate_tool",
-		"registry_full",
-		"flood_attempt",
-		"reg_size_exceeded",
-	},
-}
->>>>>>> ca0c33c (fyp0)
 
 
 class ClassifierNotReadyError(Exception):
@@ -99,15 +59,12 @@ class ClassifierService:
 		self.adapter: LogBERTAdapter | None = None
 		self.normalizer = LogNormalizer()
 		self.is_loaded = False
-<<<<<<< HEAD
 		self.kg_builder = KnowledgeGraphBuilder()
 		self.rule_engine = RuleEngine()
 		# SessionTracker maintains per-session tool registry for Layer 0 checks
 		self.session_tracker = SessionTracker()
 		self.total_classified = 0
 		self.rule_engine_hits = 0
-=======
->>>>>>> ca0c33c (fyp0)
 
 	def load(self) -> None:
 		"""
@@ -156,7 +113,6 @@ class ClassifierService:
 		# Step 1: Normalize
 		normalized_text, source_system = self.normalizer.normalize(raw_log)
 
-<<<<<<< HEAD
 		# Extract session identifier (best-effort from multiple possible fields)
 		session_id = (
 			raw_log.get("session_id")
@@ -216,13 +172,6 @@ class ClassifierService:
 		# ── Layer 2: LogBERT + LoRA ───────────────────────────────────────
 		results = self.adapter.predict([normalized_text])
 		result = results[0]
-=======
-		# Step 2: Classify
-		results = self.adapter.predict([normalized_text])
-		result = results[0]
-		result = self._apply_keyword_override(normalized_text, result)
-
->>>>>>> ca0c33c (fyp0)
 		return {
 			"normalized_text": normalized_text,
 			"source_system": source_system,
@@ -230,7 +179,6 @@ class ClassifierService:
 			"confidence": result["confidence"],
 			"class_probs": result["class_probs"],
 			"embedding": result["embedding"],
-<<<<<<< HEAD
 			"classified_by": "logbert",
 			"rule_name": None,
 		}
@@ -239,36 +187,6 @@ class ClassifierService:
 		# Keyword-based deterministic overrides were removed because they caused
 		# incorrect, high-confidence relabeling of otherwise-normal logs.
 		# The classifier now returns the learned model's prediction unchanged.
-=======
-		}
-
-	def _apply_keyword_override(self, normalized_text: str, result: dict[str, Any]) -> dict[str, Any]:
-		"""Override class when explicit anomaly keywords are present.
-
-		This preserves learned inference as the default behavior while ensuring
-		strong deterministic handling for explicit anomaly markers.
-		"""
-		text = normalized_text.lower()
-		for target_class, keywords in ANOMALY_KEYWORDS.items():
-			if any(keyword in text for keyword in keywords):
-				if result.get("class") != target_class:
-					logger.info(
-						"Keyword override: class %s -> %s",
-						result.get("class"),
-						target_class,
-					)
-
-				# Build deterministic high-confidence probabilities for the target class.
-				other_prob = 0.02 / (len(CLASS_LABELS) - 1)
-				class_probs = {label: other_prob for label in CLASS_LABELS}
-				class_probs[target_class] = 0.98
-
-				result["class"] = target_class
-				result["confidence"] = class_probs[target_class]
-				result["class_probs"] = class_probs
-				return result
-
->>>>>>> ca0c33c (fyp0)
 		return result
 
 	def health(self) -> dict:
@@ -279,7 +197,6 @@ class ClassifierService:
 			"adapter_path": settings.LORA_ADAPTER_PATH if self.is_loaded else None,
 		}
 
-<<<<<<< HEAD
 	async def classify_and_persist(
 		self,
 		raw_log: dict,
@@ -303,8 +220,6 @@ class ClassifierService:
 			)
 		except Exception as exc:
 			logger.warning("KG persist failed: %s", exc)
-=======
->>>>>>> ca0c33c (fyp0)
 
 # Module-level singleton — imported by routes
 @lru_cache(maxsize=1)
