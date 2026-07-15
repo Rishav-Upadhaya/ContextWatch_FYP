@@ -8,13 +8,53 @@ from typing import Any
 
 import streamlit as st
 
+import numpy as np
+import plotly.graph_objects as go
+
 from streamlit_app.components.api_client import api
 from streamlit_app.components.charts import (
+	CLASS_COLORS,
 	class_badge_html,
 	class_distribution_donut,
 	source_breakdown_bar,
 )
 from streamlit_app.components.log_card import render_log_card
+
+
+@st.cache_data(ttl=30)
+def _cached_logs_for_scatter(limit: int = 200) -> tuple[dict[str, Any] | None, str | None]:
+	return api.list_logs(limit=limit, offset=0)
+
+
+def _embedding_scatter(items: list[dict[str, Any]]):
+	"""PCA-project stored 128-d embeddings to 2-D, colored by anomaly class."""
+	from sklearn.decomposition import PCA
+
+	vecs, labels = [], []
+	for it in items:
+		emb = it.get("embedding")
+		if isinstance(emb, list) and any(abs(float(x)) > 1e-9 for x in emb):
+			vecs.append(emb)
+			labels.append(it.get("anomaly_class") or "UNKNOWN")
+	if len(vecs) < 3:
+		st.info("Need at least 3 logs with real embeddings to plot the embedding space. "
+				"Classify a few more logs.")
+		return
+	coords = PCA(n_components=2, random_state=42).fit_transform(np.asarray(vecs, dtype=float))
+	fig = go.Figure()
+	for cls in sorted(set(labels)):
+		idx = [i for i, lab in enumerate(labels) if lab == cls]
+		fig.add_scatter(
+			x=coords[idx, 0], y=coords[idx, 1], mode="markers", name=cls,
+			marker=dict(size=9, color=CLASS_COLORS.get(cls, "#6b7280"),
+						line=dict(width=0.5, color="#1f2937")),
+		)
+	fig.update_layout(height=420, margin=dict(t=10, b=10),
+					  xaxis_title="PC1", yaxis_title="PC2",
+					  legend=dict(orientation="h"), paper_bgcolor="rgba(0,0,0,0)")
+	st.plotly_chart(fig, use_container_width=True)
+	st.caption(f"{len(vecs)} logs · PCA(2) of the LogBERT encoder embeddings · "
+			   "clusters by class show the embedding space is semantically organised.")
 
 __all__ = []
 
@@ -97,6 +137,16 @@ else:
 				use_container_width=True,
 			)
 
+		st.divider()
+		st.subheader("Embedding Space")
+		st.caption("Each point is a classified log projected from the 128-d encoder embedding.")
+		scatter_data, scatter_error = _cached_logs_for_scatter(200)
+		if scatter_error:
+			st.error(scatter_error)
+		else:
+			_embedding_scatter(scatter_data.get("items", []) if isinstance(scatter_data, dict) else [])
+
+		st.divider()
 		st.subheader("Recent Logs")
 		if recent_error:
 			st.error(recent_error)

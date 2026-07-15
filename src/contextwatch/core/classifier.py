@@ -20,10 +20,12 @@ from typing import Any
 
 from contextwatch.core.knowledge_graph import KnowledgeGraphBuilder
 from contextwatch.core.config import settings
-from contextwatch.core.rule_engine import RuleEngine
-from contextwatch.core.session_tracker import SessionTracker
-from contextwatch.core.normalizer import LogNormalizer
+from contextwatch.core.validators import ProtocolValidators
+from contextwatch.core.normalizer import LogNormalizer, extract_session_id
 from contextwatch.ml.logbert import LogBERTAdapter
+from contextwatch.ml.poison_detector import ContentPoisonDetector
+from contextwatch.ml.data_flow_detector import score_data_flow
+from contextwatch.ml.sequence_detector import SequenceAnomalyDetector, event_template
 
 __all__ = ["ClassifierService", "ClassifierNotReadyError", "get_classifier"]
 
@@ -60,9 +62,9 @@ class ClassifierService:
 		self.normalizer = LogNormalizer()
 		self.is_loaded = False
 		self.kg_builder = KnowledgeGraphBuilder()
-		self.rule_engine = RuleEngine()
-		# SessionTracker maintains per-session tool registry for Layer 0 checks
-		self.session_tracker = SessionTracker()
+		self.validators = ProtocolValidators(max_sessions=settings.SESSION_TRACKER_MAX_SESSIONS)
+		self.poison_detector: ContentPoisonDetector | None = None
+		self.sequence_detector: SequenceAnomalyDetector | None = None
 		self.total_classified = 0
 		self.rule_engine_hits = 0
 
@@ -83,9 +85,88 @@ class ClassifierService:
 		)
 		self.adapter.load_adapter(settings.LORA_ADAPTER_PATH)
 		self.adapter.model.eval()
+
+		# Optional learned content-poisoning detector. Missing artifact = disabled.
+		if settings.POISON_DETECTOR_ENABLED:
+			try:
+				self.poison_detector = ContentPoisonDetector.load(settings.POISON_DETECTOR_PATH)
+				logger.info("Loaded content-poisoning detector from %s", settings.POISON_DETECTOR_PATH)
+			except (FileNotFoundError, OSError) as exc:
+				logger.warning("Content-poisoning detector unavailable (%s) — skipping.", exc)
+				self.poison_detector = None
+
+		# Optional session-level sequence detector. Missing artifact = disabled.
+		if settings.SEQUENCE_DETECTOR_ENABLED:
+			try:
+				self.sequence_detector = SequenceAnomalyDetector.load(settings.SEQUENCE_DETECTOR_PATH)
+				logger.info("Loaded session sequence detector from %s", settings.SEQUENCE_DETECTOR_PATH)
+			except (FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
+				logger.warning("Session sequence detector unavailable (%s) — skipping.", exc)
+				self.sequence_detector = None
+
 		self.is_loaded = True
 		self.adapter.print_parameter_summary()
 		logger.info("✅ ClassifierService ready")
+
+	@staticmethod
+	def _extract_content(raw_log: dict) -> str:
+		"""Extract bounded scalar content from nested tool arguments."""
+		params = raw_log.get("params", {}) if isinstance(raw_log.get("params"), dict) else {}
+		args = params.get("arguments", params.get("input", {}))
+		parts: list[str] = []
+
+		def visit(value: Any, depth: int = 0) -> None:
+			if depth > 4 or len(parts) >= 128:
+				return
+			if isinstance(value, dict):
+				for child in value.values():
+					visit(child, depth + 1)
+			elif isinstance(value, list):
+				for child in value:
+					visit(child, depth + 1)
+			elif isinstance(value, (str, int, float)):
+				parts.append(str(value)[:512])
+
+		visit(args)
+		return " ".join(parts)[:8_192]
+
+	def score_session(self, events: list[dict]) -> dict:
+		"""Score a buffered sequence of a session's raw events for anomaly.
+
+		Self-supervised: the detector was trained on NORMAL sessions only, so it
+		flags sequences that deviate from learned normal behaviour — including
+		anomaly types it never saw. Request-scoped (the caller supplies the whole
+		buffer), so it is stateless and safe across workers/restarts.
+
+		Returns aggregate surprise scores + a per-event breakdown, or a disabled
+		marker if the detector artifact was not available at startup.
+		"""
+		data_flow = score_data_flow(events)
+		if self.sequence_detector is None:
+			if data_flow["available"]:
+				return {
+					"available": True,
+					"n_events": len(events),
+					"is_anomaly": data_flow["is_anomaly"],
+					"score": data_flow["score"],
+					"score_kind": data_flow["score_kind"],
+					"decision_sources": ["instrumented_data_flow_rule"],
+					"data_flow": data_flow,
+				}
+			return {"available": False, "reason": "sequence detector not loaded", "data_flow": data_flow}
+		templates = [event_template(e, mode=self.sequence_detector.template_mode) for e in events if isinstance(e, dict)]
+		result = self.sequence_detector.explain(templates)
+		decision_sources = ["sequence_model"]
+		probability = self.sequence_detector.calibrated_probability(result["mean_nll"])
+		if probability is not None:
+			result["anomaly_probability"] = probability
+		if data_flow["available"] and data_flow["is_anomaly"]:
+			result["is_anomaly"] = True
+			decision_sources.append("instrumented_data_flow_rule")
+		result.update({"available": True, "template_mode": self.sequence_detector.template_mode,
+					   "score_kind": "calibrated_anomaly_probability" if probability is not None else "mean_nll_anomaly_score", "decision_sources": decision_sources,
+					   "data_flow": data_flow})
+		return result
 
 	def classify(self, raw_log: dict) -> dict:
 		"""
@@ -110,66 +191,51 @@ class ClassifierService:
 		if not self.is_loaded:
 			raise ClassifierNotReadyError("Model not loaded. Call load() first.")
 
-		# Step 1: Normalize
 		normalized_text, source_system = self.normalizer.normalize(raw_log)
+		session_id = extract_session_id(raw_log)
 
-		# Extract session identifier (best-effort from multiple possible fields)
-		session_id = (
-			raw_log.get("session_id")
-			or (raw_log.get("session", {}).get("id") if isinstance(raw_log.get("session"), dict) else None)
-		)
-		if session_id is None:
-			session_id = "unknown"
+		method = raw_log.get("method", "") if isinstance(raw_log, dict) else ""
 
-		# ── Layer 0: Session Context ─────────────────────────────────────
-		# If this is a tools/list response, register available tools for the session
-		result_field = raw_log.get("result")
-		if isinstance(result_field, dict) and "tools" in result_field:
-			self.session_tracker.process_tools_list_response(raw_log, session_id)
-
-		# If this is a tool call, check whether the tool was registered for the session
-		params = raw_log.get("params", {}) if isinstance(raw_log.get("params"), dict) else {}
-		tool_name = params.get("name", "") if isinstance(params, dict) else ""
-		method = raw_log.get("method", "")
-
-		if method in ("tools/call", "tools/list") and tool_name:
-			ctx_result = self.session_tracker.check_tool_call(tool_name, session_id)
-			if ctx_result == "TOOL_HALLUCINATION":
-				# High-confidence session-context classification
-				class_probs = {label: 0.02 for label in CLASS_LABELS}
-				class_probs["TOOL_HALLUCINATION"] = 0.92
-				return {
-					"normalized_text": normalized_text,
-					"source_system": source_system,
-					"anomaly_class": "TOOL_HALLUCINATION",
-					"confidence": 0.92,
-					"class_probs": class_probs,
-					"embedding": [0.0] * 128,
-					"classified_by": "session_context",
-					"rule_name": "unregistered_tool_call",
-				}
-
-		# ── Layer 1: Rule Engine ─────────────────────────────────────────
-		rule_match = self.rule_engine.classify(raw_log, normalized_text)
-		if rule_match:
+		match = self.validators.validate(raw_log, normalized_text, session_id)
+		if match:
 			self.rule_engine_hits += 1
-			# Distribute remaining probability mass uniformly among other classes
 			n_classes = len(CLASS_LABELS)
-			remainder = (1.0 - rule_match.confidence) / (n_classes - 1)
+			remainder = (1.0 - match.confidence) / (n_classes - 1)
 			class_probs = {cls: remainder for cls in CLASS_LABELS}
-			class_probs[rule_match.anomaly_class] = rule_match.confidence
+			class_probs[match.anomaly_class] = match.confidence
 			return {
 				"normalized_text": normalized_text,
 				"source_system": source_system,
-				"anomaly_class": rule_match.anomaly_class,
-				"confidence": rule_match.confidence,
+				"anomaly_class": match.anomaly_class,
+				"confidence": match.confidence,
 				"class_probs": class_probs,
-				"embedding": [0.0] * 128,
-				"classified_by": "rule_engine",
-				"rule_name": rule_match.rule_name,
+				"embedding": self.adapter.get_embedding(normalized_text),
+				"classified_by": match.to_dict()["classified_by"],
+				"rule_name": match.validator,
+				"score_kind": "rule_confidence",
 			}
 
-		# ── Layer 2: LogBERT + LoRA ───────────────────────────────────────
+		if self.poison_detector is not None and method in ("tools/call", "resources/read", "prompts/get"):
+			content = self._extract_content(raw_log)
+			if content.strip():
+				proba = self.poison_detector.predict_proba([content])[0]
+				if proba >= settings.POISON_THRESHOLD:
+					n_classes = len(CLASS_LABELS)
+					remainder = (1.0 - proba) / (n_classes - 1)
+					class_probs = {cls: remainder for cls in CLASS_LABELS}
+					class_probs["CONTEXT_POISONING"] = proba
+					return {
+						"normalized_text": normalized_text,
+						"source_system": source_system,
+						"anomaly_class": "CONTEXT_POISONING",
+						"confidence": float(proba),
+						"class_probs": class_probs,
+						"embedding": self.adapter.get_embedding(normalized_text),
+						"classified_by": "ml_content",
+						"rule_name": "ml:content_poison",
+						"score_kind": "content_model_probability",
+					}
+
 		results = self.adapter.predict([normalized_text])
 		result = results[0]
 		return {
@@ -181,13 +247,8 @@ class ClassifierService:
 			"embedding": result["embedding"],
 			"classified_by": "logbert",
 			"rule_name": None,
+			"score_kind": "uncalibrated_softmax_max",
 		}
-
-	def _apply_keyword_override(self, normalized_text: str, result: dict[str, Any]) -> dict[str, Any]:
-		# Keyword-based deterministic overrides were removed because they caused
-		# incorrect, high-confidence relabeling of otherwise-normal logs.
-		# The classifier now returns the learned model's prediction unchanged.
-		return result
 
 	def health(self) -> dict:
 		"""Return health status for the /health endpoint."""
@@ -199,14 +260,13 @@ class ClassifierService:
 
 	async def classify_and_persist(
 		self,
-		raw_log: dict,
 		pg_log_id: str,
 		session_id: str,
+		result: dict[str, Any],
 		timestamp: datetime | None = None,
 	) -> None:
-		"""Write the classification result to Neo4j without raising on failure."""
+		"""Write an already-computed classification result to Neo4j."""
 		try:
-			result = self.classify(raw_log)
 			previous_log_id = await self.kg_builder.get_session_previous_log(session_id)
 			await self.kg_builder.add_log(
 				pg_log_id=pg_log_id,

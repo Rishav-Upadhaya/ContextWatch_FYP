@@ -10,3 +10,16 @@ __pycache__
 .ruff_cache
 .env
 .env.*
+data/
+docs/
+evaluation/
+graphify-out/
+outputs/
+scripts/
+spm/
+tests/
+training/
+artifacts/reports/
+artifacts/models/training_*.json
+.github/
+.pre-commit-config.yaml

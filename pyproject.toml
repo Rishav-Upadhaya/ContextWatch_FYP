@@ -24,26 +24,35 @@ dependencies = [
     "streamlit",
     "plotly",
     "pyvis",
-    "pytest",
-    "pytest-asyncio",
-    "httpx",
 ]
 
 [project.optional-dependencies]
 dev = [
     "ruff",
-    "black",
-    "mypy",
+    "pytest",
+    "pytest-asyncio",
+    "httpx",
 ]
 
-[project.scripts]
-contextwatch = "contextwatch.api.main:app"
+# Pull torch from the CPU-only wheel index on Linux (the Docker target) so the
+# image doesn't drag in the ~2GB CUDA stack for what is CPU-only inference. macOS
+# wheels stay on PyPI (already CPU-only there), keeping local dev + the lockfile intact.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", marker = "sys_platform == 'linux'" },
+]
 
 [build-system]
 requires = ["setuptools", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 markers = [
     "integration: marks tests that require the live Docker stack",
 ]

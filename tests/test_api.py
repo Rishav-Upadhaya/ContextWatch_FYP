@@ -11,10 +11,18 @@ from httpx import AsyncClient, ASGITransport
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from contextwatch.api.main import app
+from contextwatch.api.security import require_api_key
 from contextwatch.db.session import get_db
 from contextwatch.core.classifier import get_classifier
 
 __all__ = []
+
+
+@pytest.fixture(autouse=True)
+def override_auth():
+    app.dependency_overrides[require_api_key] = lambda: None
+    yield
+    app.dependency_overrides.pop(require_api_key, None)
 
 # Sample logs for tests
 MCP_NORMAL_LOG = {
@@ -97,8 +105,8 @@ def mock_classifier():
 
 
 @pytest.mark.asyncio
-async def test_health_endpoint_returns_ok():
-    """Test that the health endpoint returns 200 with model_loaded=True."""
+async def test_health_endpoint_is_degraded_when_database_is_unavailable():
+    """Health must not report success while its required database is unavailable."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         with patch("contextwatch.api.main.get_classifier") as mock_get_classifier:
             with patch("contextwatch.api.main.get_graph_driver", new=AsyncMock(return_value=None)):
@@ -112,7 +120,7 @@ async def test_health_endpoint_returns_ok():
                 mock_get_classifier.return_value = mock_classifier
 
                 response = await client.get("/api/v1/health")
-                assert response.status_code == 200
+                assert response.status_code == 503
                 data = response.json()
                 assert data["success"] is True
                 assert "neo4j_connected" in data["data"]
@@ -127,7 +135,8 @@ async def test_classify_single_mcp_log_returns_201(mock_classifier):
 
         with patch("contextwatch.api.routes.logs.LogRepository") as MockLogRepo:
             mock_log_repo = MagicMock()
-            mock_log = MagicMock()
+            mock_log = MagicMock(classified_by="rule", rule_name="rule:test")
+            mock_log.score_kind = "rule_confidence"
             mock_log.id = "550e8400-e29b-41d4-a716-446655440000"
             mock_log.raw_log = MCP_NORMAL_LOG
             mock_log.normalized_text = "method=tools/call tool=web_search"
@@ -163,7 +172,8 @@ async def test_classify_single_returns_valid_anomaly_class(mock_classifier):
 
         with patch("contextwatch.api.routes.logs.LogRepository") as MockLogRepo:
             mock_log_repo = MagicMock()
-            mock_log = MagicMock()
+            mock_log = MagicMock(classified_by="rule", rule_name="rule:test")
+            mock_log.score_kind = "rule_confidence"
             mock_log.id = "550e8400-e29b-41d4-a716-446655440001"
             mock_log.raw_log = MCP_ANOMALY_LOG
             mock_log.normalized_text = "method=tools/call tool=nonexistent_tool"
@@ -206,7 +216,8 @@ async def test_classify_single_stores_embedding(mock_classifier):
 
         with patch("contextwatch.api.routes.logs.LogRepository") as MockLogRepo:
             mock_log_repo = MagicMock()
-            mock_log = MagicMock()
+            mock_log = MagicMock(classified_by="rule", rule_name="rule:test")
+            mock_log.score_kind = "rule_confidence"
             embedding = [0.1 * i for i in range(128)]
             mock_log.id = "550e8400-e29b-41d4-a716-446655440002"
             mock_log.raw_log = MCP_NORMAL_LOG
@@ -307,6 +318,7 @@ async def test_get_job_status_returns_job():
             mock_job.processed_logs = 1
             mock_job.failed_logs = 0
             mock_job.status = "RUNNING"
+            mock_job.error_summary = None
             mock_job.started_at = "2024-01-01T00:00:00"
             mock_job.completed_at = None
 
@@ -333,7 +345,8 @@ async def test_list_logs_returns_paginated_results():
 
             mock_logs = []
             for i in range(3):
-                mock_log = MagicMock()
+                mock_log = MagicMock(classified_by="rule", rule_name="rule:test")
+                mock_log.score_kind = "rule_confidence"
                 mock_log.id = f"550e8400-e29b-41d4-a716-44665544000{i}"
                 mock_log.raw_log = MCP_NORMAL_LOG
                 mock_log.normalized_text = f"log_{i}"
@@ -370,7 +383,8 @@ async def test_list_logs_filter_by_class():
         with patch("contextwatch.api.routes.logs.LogRepository") as MockLogRepo:
             mock_log_repo = MagicMock()
 
-            mock_log = MagicMock()
+            mock_log = MagicMock(classified_by="rule", rule_name="rule:test")
+            mock_log.score_kind = "rule_confidence"
             mock_log.id = "550e8400-e29b-41d4-a716-446655440004"
             mock_log.raw_log = MCP_ANOMALY_LOG
             mock_log.normalized_text = "method=tools/call tool=nonexistent_tool"
@@ -459,7 +473,8 @@ async def test_similar_logs_returns_results():
 
             similar_logs = []
             for i in range(1, 6):
-                mock_log = MagicMock()
+                mock_log = MagicMock(classified_by="rule", rule_name="rule:test")
+                mock_log.score_kind = "rule_confidence"
                 mock_log.id = f"550e8400-e29b-41d4-a716-44665544001{i}"
                 mock_log.raw_log = MCP_NORMAL_LOG
                 mock_log.normalized_text = f"similar_log_{i}"
@@ -510,6 +525,40 @@ async def test_all_responses_use_envelope_format():
                 assert "success" in data
                 assert "data" in data
                 assert "error" in data
+
+
+@pytest.mark.asyncio
+async def test_session_score_returns_anomaly_breakdown():
+    """POST /sessions/score returns the sequence-detector result envelope."""
+    classifier = MagicMock()
+    classifier.score_session.return_value = {
+        "available": True, "n_events": 4, "mean_nll": 5.9, "max_nll": 12.7,
+        "oov_rate": 0.25, "topk_miss_rate": 0.5, "threshold": 0.72, "is_anomaly": True,
+        "per_event": [{"index": 3, "template": "a2a.deleg.hop_limit_exceeded",
+                       "nll": 12.7, "oov": True, "in_topk": False}],
+    }
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        app.dependency_overrides[get_classifier] = lambda: classifier
+        resp = await client.post("/api/v1/sessions/score",
+                                 json={"session_id": "s1", "events": [A2A_ANOMALY_LOG]})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["success"] is True
+        assert data["data"]["is_anomaly"] is True
+        assert data["data"]["per_event"][0]["oov"] is True
+        app.dependency_overrides.pop(get_classifier, None)
+
+
+@pytest.mark.asyncio
+async def test_session_score_503_when_detector_unavailable():
+    """If the sequence detector failed to load, the endpoint reports 503."""
+    classifier = MagicMock()
+    classifier.score_session.return_value = {"available": False, "reason": "not loaded"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        app.dependency_overrides[get_classifier] = lambda: classifier
+        resp = await client.post("/api/v1/sessions/score", json={"session_id": "s1", "events": [A2A_NORMAL_LOG]})
+        assert resp.status_code == 503
+        app.dependency_overrides.pop(get_classifier, None)
 
 
 # Helper to yield an AsyncMock session from an async generator dependency

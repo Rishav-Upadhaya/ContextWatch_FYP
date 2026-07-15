@@ -1,14 +1,13 @@
 services:
   postgres:
+    profiles: ["dev", "prod"]
     image: pgvector/pgvector:pg16
     container_name: contextwatch-postgres
     env_file: .env
     environment:
       POSTGRES_USER: contextwatch
-      POSTGRES_PASSWORD: contextwatch
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: contextwatch
-    ports:
-      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/init-pgvector.sql:/docker-entrypoint-initdb.d/init-pgvector.sql:ro
@@ -20,14 +19,15 @@ services:
     restart: unless-stopped
 
   app:
+    profiles: ["dev", "prod"]
     build:
       context: .
       dockerfile: Dockerfile
     container_name: contextwatch-app
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://contextwatch:contextwatch@postgres:5432/contextwatch
-      SYNC_DATABASE_URL: postgresql://contextwatch:contextwatch@postgres:5432/contextwatch
+      DATABASE_URL: postgresql+asyncpg://contextwatch:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/contextwatch
+      SYNC_DATABASE_URL: postgresql://contextwatch:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/contextwatch
       NEO4J_URI: bolt://neo4j:7687
     depends_on:
       postgres:
@@ -37,11 +37,10 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./src:/app/src
-      - ./artifacts:/app/artifacts
+      - ./artifacts:/app/artifacts:ro
     command: >
       bash -c "alembic -c /app/alembic.ini upgrade head &&
-               exec python -m uvicorn contextwatch.api.main:app --host 0.0.0.0 --port 8000 --reload"
+               exec python -m uvicorn contextwatch.api.main:app --host 0.0.0.0 --port 8000"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
       interval: 10s
@@ -51,6 +50,7 @@ services:
     restart: unless-stopped
 
   streamlit:
+    profiles: ["dev"]
     build:
       context: .
       dockerfile: Dockerfile
@@ -63,19 +63,18 @@ services:
       API_BASE_URL: http://app:8000
     ports:
       - "8501:8501"
-    volumes:
-      - ./streamlit_app:/app/streamlit_app
     command: bash -c "streamlit run streamlit_app/app.py --server.address 0.0.0.0 --server.port 8501"
     restart: unless-stopped
 
   neo4j:
+    profiles: ["dev", "prod"]
     image: neo4j:5
     container_name: contextwatch-neo4j
     environment:
-      NEO4J_AUTH: neo4j/contextwatch
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
     ports:
-      - "7474:7474"
-      - "7687:7687"
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
     volumes:
       - neo4j_data:/data
     healthcheck:
@@ -84,6 +83,19 @@ services:
       timeout: 10s
       retries: 10
       start_period: 30s
+    restart: unless-stopped
+
+  adminer:
+    profiles: ["dev"]
+    image: adminer:4
+    container_name: contextwatch-adminer
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
     restart: unless-stopped
 
 volumes:

@@ -15,7 +15,10 @@ import time
 import pytest
 import requests
 
+from contextwatch.core.config import settings
+
 BASE_URL = "http://localhost:8000/api/v1"
+AUTH_HEADERS = {"X-API-Key": settings.API_KEY}
 
 pytestmark = pytest.mark.integration
 
@@ -46,7 +49,7 @@ def test_full_pipeline_single_mcp_log() -> None:
         "session_id": "integration_session",
     }
 
-    response = requests.post(f"{BASE_URL}/logs/single", json={"raw_log": log}, timeout=30)
+    response = requests.post(f"{BASE_URL}/logs/single", json={"raw_log": log}, headers=AUTH_HEADERS, timeout=30)
     assert response.status_code == 201
     payload = response.json()
     assert payload["success"] is True
@@ -59,7 +62,7 @@ def test_full_pipeline_single_mcp_log() -> None:
         "REGISTRY_OVERFLOW",
     }
 
-    fetched = requests.get(f"{BASE_URL}/logs/{log_id}", timeout=30)
+    fetched = requests.get(f"{BASE_URL}/logs/{log_id}", headers=AUTH_HEADERS, timeout=30)
     assert fetched.status_code == 200
     assert fetched.json()["data"]["id"] == log_id
     assert fetched.json()["data"]["embedding"] is not None
@@ -87,6 +90,7 @@ def test_full_pipeline_batch_upload() -> None:
     response = requests.post(
         f"{BASE_URL}/logs/batch",
         files={"file": ("integration_test.jsonl", content, "text/plain")},
+        headers=AUTH_HEADERS,
         timeout=30,
     )
     assert response.status_code == 202
@@ -95,7 +99,7 @@ def test_full_pipeline_batch_upload() -> None:
     final_job = None
     for _ in range(30):
         time.sleep(1)
-        job_response = requests.get(f"{BASE_URL}/jobs/{job_id}", timeout=30)
+        job_response = requests.get(f"{BASE_URL}/jobs/{job_id}", headers=AUTH_HEADERS, timeout=30)
         final_job = job_response.json()["data"]
         if final_job["status"] == "DONE":
             break
@@ -110,7 +114,7 @@ def test_full_pipeline_batch_upload() -> None:
 def test_stats_overview_after_inserts() -> None:
     """Stats endpoint returns class distribution after inserts."""
     _wait_for_api()
-    response = requests.get(f"{BASE_URL}/stats/overview", timeout=30)
+    response = requests.get(f"{BASE_URL}/stats/overview", headers=AUTH_HEADERS, timeout=30)
     assert response.status_code == 200
     payload = response.json()["data"]
     assert payload["total_logs"] > 0
@@ -121,13 +125,13 @@ def test_stats_overview_after_inserts() -> None:
 def test_similar_logs_pgvector() -> None:
     """Get one stored log and verify the similarity endpoint responds."""
     _wait_for_api()
-    response = requests.get(f"{BASE_URL}/logs?limit=1", timeout=30)
+    response = requests.get(f"{BASE_URL}/logs?limit=1", headers=AUTH_HEADERS, timeout=30)
     items = response.json()["data"]["items"]
     if not items:
         pytest.skip("No logs in DB - run the single/batch tests first")
 
     log_id = items[0]["id"]
-    similar_response = requests.get(f"{BASE_URL}/stats/similar/{log_id}", timeout=30)
+    similar_response = requests.get(f"{BASE_URL}/stats/similar/{log_id}", headers=AUTH_HEADERS, timeout=30)
     assert similar_response.status_code == 200
     similar = similar_response.json()["data"]["similar_logs"]
     assert all(item["id"] != log_id for item in similar)

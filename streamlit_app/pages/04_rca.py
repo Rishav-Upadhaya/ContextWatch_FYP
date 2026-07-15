@@ -7,16 +7,11 @@ User enters a log UUID → system runs RCA → displays:
   - metadata panel (anomaly class, confidence, session)
 """
 
-import json
-import os
 import streamlit as st
 import streamlit.components.v1 as components
 from pyvis.network import Network
 
-# Import shared API client
-import sys
-sys.path.append(os.path.dirname(os.path.dirname(__file__)))
-from components.api_client import api
+from streamlit_app.components.api_client import api
 
 st.set_page_config(page_title="RCA Explorer — ContextWatch", layout="wide")
 
@@ -208,8 +203,8 @@ if run_rca and log_id:
             html = _render_pyvis_graph(nodes, edges, anomaly_class)
             components.html(html, height=500, scrolling=False)
             st.caption(
-                f"🟢 = NORMAL  🔴 = TOOL_HALLUCINATION  🟠 = CONTEXT_POISONING  "
-                f"🟣 = DELEGATION  🔵 = REGISTRY  🟡 = Tool  🟩 = Agent  ⭐ = Attack"
+                "🟢 = NORMAL  🔴 = TOOL_HALLUCINATION  🟠 = CONTEXT_POISONING  "
+                "🟣 = DELEGATION  🔵 = REGISTRY  🟡 = Tool  🟩 = Agent  ⭐ = Attack"
             )
     
     with right_col:
@@ -235,6 +230,30 @@ if run_rca and log_id:
         
         if st.button("📋 Copy log ID"):
             st.toast(f"Log ID copied: {log_id[:16]}...")
+
+    # ─── Similar past incidents (pgvector nearest neighbours) ──────────────────
+    st.divider()
+    st.subheader("Similar Past Incidents")
+    st.caption("Nearest neighbours in the encoder embedding space — prior logs that "
+               "resemble this one. Useful for 'have we seen this attack before?'.")
+    sim_data, sim_err = api.get_similar_logs(log_id)
+    if sim_err:
+        st.info(f"Similar-incident lookup unavailable: {sim_err}")
+    else:
+        similar = sim_data.get("similar_logs", []) if isinstance(sim_data, dict) else []
+        if not similar:
+            st.info("No similar past incidents found yet — classify more logs to build history.")
+        else:
+            icons = {'NORMAL': '🟢', 'TOOL_HALLUCINATION': '🔴', 'CONTEXT_POISONING': '🟠',
+                     'DELEGATION_CHAIN_FAILURE': '🟣', 'REGISTRY_OVERFLOW': '🔵'}
+            for s in similar:
+                cls = s.get("anomaly_class", "UNKNOWN")
+                with st.expander(
+                    f"{icons.get(cls, '⚪')} {cls} · {float(s.get('confidence', 0.0)):.0%} · "
+                    f"session {s.get('session_id', '-')}"
+                ):
+                    st.write(f"Source: {s.get('source_system', '-')}  |  id: {s.get('id', '-')}")
+                    st.code(s.get("normalized_text", ""), language="text")
 
 
 # ─── Empty state ──────────────────────────────────────────────────────────────

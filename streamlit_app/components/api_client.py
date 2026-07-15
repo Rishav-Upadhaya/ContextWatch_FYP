@@ -13,6 +13,7 @@ from typing import Any
 import requests
 
 API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000")
+API_KEY = os.getenv("API_KEY", "")
 
 __all__ = ["API_BASE_URL", "APIClient", "api"]
 
@@ -24,6 +25,8 @@ class APIClient:
         """Initialize the API client."""
         self.base_url = base_url.rstrip("/")
         self.timeout = 30
+        # The same API key is required by every protected backend route.
+        self.headers = {"X-API-Key": API_KEY} if API_KEY else {}
 
     def health(self) -> tuple[dict[str, Any] | None, str | None]:
         """GET /api/v1/health."""
@@ -78,11 +81,22 @@ class APIClient:
         """GET /api/v1/rca/{log_id}"""
         return self._get(f"/api/v1/rca/{log_id}")
 
+    def get_eval_report(self) -> tuple[dict[str, Any] | None, str | None]:
+        """GET /api/v1/eval/report — the consolidated honest evaluation report."""
+        return self._get("/api/v1/eval/report")
+
+    def score_session(
+        self, events: list[dict[str, Any]], session_id: str | None = None
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """POST /api/v1/sessions/score — self-supervised session anomaly score."""
+        return self._post("/api/v1/sessions/score", json={"events": events, "session_id": session_id})
+
     def _get(self, path: str, params: dict[str, Any] | None = None) -> tuple[Any, str | None]:
         """Internal GET with error handling."""
         try:
             response = requests.get(
-                f"{self.base_url}{path}", params=params, timeout=self.timeout
+                f"{self.base_url}{path}", params=params, timeout=self.timeout,
+                headers=self.headers,
             )
             return self._parse_response(response)
         except requests.exceptions.ConnectionError:
@@ -101,7 +115,8 @@ class APIClient:
         """Internal POST with error handling."""
         try:
             response = requests.post(
-                f"{self.base_url}{path}", json=json, files=files, timeout=self.timeout
+                f"{self.base_url}{path}", json=json, files=files, timeout=self.timeout,
+                headers=self.headers,
             )
             return self._parse_response(response)
         except requests.exceptions.ConnectionError:

@@ -92,4 +92,6 @@ async def test_add_log_writes_expected_nodes() -> None:
         )
 
     assert result is True
-    assert mock_session.run.await_count >= 3
+    # Session+Log+CONTAINS are now one combined statement; the tool entity adds one
+    # more, so a tool-bearing MCP log issues >= 2 statements (was 3 separate writes).
+    assert mock_session.run.await_count >= 2

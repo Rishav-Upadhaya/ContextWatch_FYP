@@ -1,113 +1,61 @@
 # ContextWatch
 
-AI-powered anomaly detection and classification system for MCP and A2A logs.
+ContextWatch evaluates MCP/A2A activity with protocol validators, a content-poisoning detector, and an ordered-session anomaly detector. MCPHunt is the primary real-data benchmark; generated data is retained only for component and regression tests.
 
-## Prerequisites
-- Docker 24+ (or Docker Desktop)
-- Docker Compose 2.18+ (bundled with Docker Desktop)
-- Python 3.11
-- `uv` (Python dependency manager)
+## Quick start
 
-```bash
-curl -Ls https://astral.sh/uv/install.sh | sh
-```
-
-## Installation & Setup
-1. Clone the repository.
-2. Copy the environment template and edit as needed.
-3. Start the stack.
-4. Run migrations.
-
-```bash
-git clone https://github.com/<your-username>/contextwatch_fyp.git
-cd contextwatch_fyp
-# ContextWatch
-
-AI-powered anomaly detection for MCP and A2A protocol logs.
-
-## System Architecture
-
-```text
-Raw MCP/A2A JSONL
-   |
-   v
-Normalizer -> LogBERT + LoRA -> Classifier Head
-   |                          |
-   |                          v
-   |                    5 anomaly classes
-   v                          |
-PostgreSQL + pgvector <------------+
-   |
-   v
-FastAPI / Streamlit demo UI
-```
-
-## Quick Start
+1. Copy `.env.example` to `.env` and set non-empty `POSTGRES_PASSWORD`, `NEO4J_PASSWORD`, and a long random `API_KEY`.
+2. Start the development profile and run the migrations.
 
 ```bash
 cp .env.example .env
-docker compose up -d
+docker compose --profile dev up --build
 ```
 
-Open:
+The Streamlit UI is available at `http://localhost:8501`. The API is on `http://localhost:8000`; every endpoint except `/api/v1/health` requires `X-API-Key: <API_KEY>`. For local Neo4j inspection, open `http://localhost:7474/browser/` (the required HTTP and Bolt ports are localhost-only). Adminer is available only with the development profile at `http://localhost:8080` and is also localhost-only.
 
-- Streamlit UI: http://localhost:8501
-- API docs: http://localhost:8000/docs
+For a service-only deployment, use `docker compose --profile prod up --build`. Set explicit `CORS_ALLOW_ORIGINS`; wildcard CORS is rejected at startup.
 
-## Training the Model
+## MCPHunt workflow
+
+The converter preserves raw arguments, results, source provenance, canary instrumentation, event order, and canonical task IDs. It records hashes in `data/real/mcphunt/manifest.json`, while excluding labels and payload content from the deployed `server.tool.status` sequence templates.
 
 ```bash
-uv run python training/generate_dataset.py
-uv run python training/train.py
-uv run python training/evaluate.py
+uv run python training/prepare_mcphunt.py \
+  --cache-dir data/real/mcphunt/_raw \
+  --output data/real/mcphunt/all.jsonl
+
+uv run python -m evaluation.generate_comprehensive_report \
+  --data data/real/mcphunt/all.jsonl \
+  --output-dir artifacts/reports/comprehensive_evaluation \
+  --seed 42 --epochs 16
 ```
 
-## Evaluation Results
+The evaluation uses canonical-task-disjoint train/validation/test groups; threshold selection and calibration use only validation labels. The generated [evaluation report](artifacts/reports/comprehensive_evaluation/EVALUATION_REPORT.md) includes metrics, confidence intervals, tables, and interactive training/validation, confusion-matrix, ROC, and precision–recall plots.
 
-| Metric | Baseline | Achieved |
-| --- | ---: | ---: |
-| F1 (weighted) | 0.9455 | 1.0000 |
-| Accuracy | 0.8810 | 1.0000 |
-| Precision | 0.9300 | 1.0000 |
-| Recall | 0.9300 | 1.0000 |
-| ROC-AUC (weighted) | - | 1.0000 |
+The current group-disjoint MCPHunt sequence-template model is not production-grade (ROC-AUC 0.5268, F1 0.3747). It is an investigation signal only. The separate instrumented data-flow rule is strong on MCPHunt but requires production collectors to emit equivalent `data_labels` telemetry; it is not a learned probability.
 
-Per-class metrics, confusion matrix, and the saved evaluation report are in [artifacts/reports/evaluation_report.json](artifacts/reports/evaluation_report.json).
+## Tests and quality checks
 
-## API Documentation
+```bash
+uv run ruff check src training evaluation tests streamlit_app
+uv run pytest -m "not integration" -q
+uv run pytest -m integration -q  # requires the live PostgreSQL stack
+```
 
-The FastAPI Swagger UI is available at http://localhost:8000/docs.
-
-## Project Structure
+## Project layout
 
 ```text
-contextwatch_fyp/
-├── alembic/
-├── artifacts/
-├── data/synthetic/
-├── docker-compose.yml
-├── src/contextwatch/
-├── streamlit_app/
-├── tests/
-└── training/
+src/contextwatch/       API, classifier, models, validation, persistence
+training/               synthetic generator, MCPHunt converter, training
+evaluation/             leakage-safe evaluators and report generator
+artifacts/reports/      generated metrics, tables, and plots
+data/real/mcphunt/      local MCPHunt output and hash manifest (ignored)
+tests/                  unit, API, and marked integration tests
 ```
 
-## Academic Notes
+## Operational limitations
 
-- LoRA is implemented from scratch in [src/contextwatch/ml/lora.py](src/contextwatch/ml/lora.py).
-- The base model is `google/bert_uncased_L-2_H-128_A-2`.
-- Reference: Hu et al., 2021, LoRA: Low-Rank Adaptation of Large Language Models.
-
-## Demo Walkthrough
-
-1. Open the Streamlit app at http://localhost:8501.
-2. Use the Classify page to load an example and run a single-log classification.
-3. Use the Batch page to upload a JSONL file and watch the job progress.
-4. Use the Dashboard to inspect class distributions, recent logs, and similarity search.
-
-## Tests
-
-```bash
-uv run pytest tests/ -v --tb=short -m "not integration"
-uv run pytest tests/test_integration.py -v -m integration
-```
+1. FastAPI background tasks improve reporting of failures but are not a durable worker queue; use an external queue before relying on large or restart-sensitive batch workloads.
+2. The in-memory tool registry is bounded but worker-local. Cross-worker state needs a shared, TTL-backed store.
+3. The project has no independent production holdout. Do not promote model thresholds without a representative, provenance-preserving validation set.

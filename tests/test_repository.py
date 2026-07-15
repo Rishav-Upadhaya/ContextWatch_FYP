@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-from uuid import UUID
 
 import pytest
 
 from contextwatch.db.repository import BatchJobRepository, LogRepository
+
+pytestmark = pytest.mark.integration
 
 
 def _build_log_data(**overrides) -> dict:

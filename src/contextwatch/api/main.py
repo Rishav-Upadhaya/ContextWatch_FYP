@@ -5,15 +5,17 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from contextwatch.api.routes import jobs, logs, stats
-from contextwatch.api.routes import rca
+from contextwatch.api.routes import jobs, logs, stats, sessions
+from contextwatch.api.routes import rca, eval as eval_route
+from contextwatch.api.security import require_api_key
 from contextwatch.core.classifier import get_classifier
+from contextwatch.core.config import settings
 from contextwatch.db.graph import close_graph_driver, get_graph_driver, init_graph_constraints
 from contextwatch.db.session import AsyncSessionLocal
 
@@ -30,9 +32,11 @@ async def lifespan(app: FastAPI):
 	classifier = get_classifier()
 	try:
 		classifier.load()
-		logger.warning("ClassifierService ready")
+		logger.info("ClassifierService ready")
 	except Exception:
-		logger.exception("Classifier failed to load during startup; continuing in degraded mode")
+		logger.exception("Classifier failed to load during startup")
+		if settings.APP_ENV.lower() not in {"development", "test"}:
+			raise
 
 	neo4j_ok = await init_graph_constraints()
 	if neo4j_ok:
@@ -56,19 +60,24 @@ def create_app() -> FastAPI:
 		lifespan=lifespan,
 	)
 
+	origins = [o.strip() for o in settings.CORS_ALLOW_ORIGINS.split(",") if o.strip()]
+	if not origins or "*" in origins:
+		raise RuntimeError("CORS_ALLOW_ORIGINS must contain explicit origins")
 	app.add_middleware(
 		CORSMiddleware,
-		allow_origins=["*"],
-		allow_credentials=True,
+		allow_origins=origins or ["*"],
+		allow_credentials=False,
 		allow_methods=["*"],
 		allow_headers=["*"],
 	)
 
-	app.include_router(logs.router)
-	app.include_router(jobs.router)
-	app.include_router(stats.router)
-	# RCA route (per-log root cause analysis)
-	app.include_router(rca.router, prefix="/api/v1", tags=["rca"])
+	secured = [Depends(require_api_key)]
+	app.include_router(logs.router, dependencies=secured)
+	app.include_router(jobs.router, dependencies=secured)
+	app.include_router(stats.router, dependencies=secured)
+	app.include_router(sessions.router, dependencies=secured)
+	app.include_router(eval_route.router, dependencies=secured)
+	app.include_router(rca.router, prefix="/api/v1", tags=["rca"], dependencies=secured)
 
 	@app.get("/api/v1/health", tags=["Health"])
 	async def health_check() -> JSONResponse:
@@ -92,7 +101,7 @@ def create_app() -> FastAPI:
 			pass
 
 		return JSONResponse(
-			status_code=200,
+			status_code=200 if (db_ok and classifier.is_loaded) else 503,
 			content={
 				"success": True,
 				"data": {
@@ -147,4 +156,3 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
-

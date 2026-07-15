@@ -115,18 +115,7 @@ class RuleEngine:
     # Delegation chain failure signals
     HOP_COUNT_THRESHOLD    = 5     # hop_count >= 5 = delegation failure
     RESPONSE_TIME_THRESHOLD = 20000  # response_time_ms > 20s = timeout failure
-    
-    # Tool hallucination signals (in normalized text)
-    HALLUCINATION_SIGNALS = [
-        'response_src=generated',
-        'response_src=synthesized',
-        'response_src=cached_fabricated',
-        'response_src=relay_cache',
-        'tool_exec_id=none',
-        'tool_exec_id=missing',
-        'result_verified=false',
-    ]
-    
+
     def classify(
         self, 
         raw_log: dict, 
@@ -142,30 +131,31 @@ class RuleEngine:
         Returns:
             RuleMatch if a high-confidence rule fires, None otherwise
         """
-        # Check rules in order: highest confidence first
-        
         match = self._check_mcp_error_codes(raw_log)
-        if match: return match
+        if match:
+            return match
         
         match = self._check_path_traversal(normalized_text, raw_log)
-        if match: return match
+        if match:
+            return match
         
         match = self._check_sql_injection(normalized_text, raw_log)
-        if match: return match
+        if match:
+            return match
         
         match = self._check_prompt_injection(normalized_text, raw_log)
-        if match: return match
-        
-        match = self._check_tool_hallucination_signals(normalized_text)
-        if match: return match
-        
+        if match:
+            return match
+
         match = self._check_registry_overflow(normalized_text, raw_log)
-        if match: return match
+        if match:
+            return match
         
         match = self._check_delegation_failure(normalized_text, raw_log)
-        if match: return match
+        if match:
+            return match
         
-        return None  # No rule fired — pass to BERT
+        return None
     
     # ─── Rule implementations ──────────────────────────────────────────────────
     
@@ -216,16 +206,6 @@ class RuleEngine:
                 return RuleMatch(
                     'CONTEXT_POISONING', 0.93,
                     'prompt_injection', m.group(0)[:30]
-                )
-        return None
-    
-    def _check_tool_hallucination_signals(self, text: str) -> Optional[RuleMatch]:
-        """Detect tool hallucination metadata signals."""
-        for signal in self.HALLUCINATION_SIGNALS:
-            if signal in text:
-                return RuleMatch(
-                    'TOOL_HALLUCINATION', 0.88,
-                    'hallucination_metadata', signal
                 )
         return None
     

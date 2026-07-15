@@ -161,12 +161,17 @@ class LogBERTAdapter:
 		if not self.is_ready:
 			raise RuntimeError("Adapter is not ready. Call apply_lora first.")
 
-		load_lora_weights(self.model, path, device=str(self.device))
-
 		config_path = Path(path).with_suffix(Path(path).suffix + ".json")
-		if config_path.exists():
-			# Store config for reference even if it differs from the current base model.
-			self.lora_config = json.loads(config_path.read_text(encoding="utf-8").strip())
+		if not config_path.exists():
+			raise FileNotFoundError(f"Missing adapter metadata: {config_path}")
+		metadata = json.loads(config_path.read_text(encoding="utf-8"))
+		if metadata.get("base_model_name") != self.base_model_name:
+			raise ValueError("Adapter base model does not match the loaded base model")
+		if metadata.get("hidden_size") != self.hidden_size or metadata.get("labels") != CLASS_LABELS:
+			raise ValueError("Adapter architecture or label set is incompatible")
+		if metadata.get("lora_config") != self.lora_config:
+			raise ValueError("Adapter LoRA configuration does not match the loaded model")
+		load_lora_weights(self.model, path, device=str(self.device))
 
 	def predict(self, texts: list[str], batch_size: int = 32) -> list[dict[str, Any]]:
 		"""

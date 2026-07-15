@@ -8,9 +8,9 @@ from uuid import UUID
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from contextwatch.db.models import BatchJob, Log, ModelRegistry
+from contextwatch.db.models import BatchJob, Log
 
-__all__ = ["BatchJobRepository", "LogRepository", "ModelRegistryRepository"]
+__all__ = ["BatchJobRepository", "LogRepository"]
 
 
 class LogRepository:
@@ -127,50 +127,21 @@ class BatchJobRepository:
 		return job
 
 	async def increment_processed(self, job_id: UUID, success: bool) -> None:
-		"""Increment processed and failed counts for a job."""
-		result = await self.session.execute(select(BatchJob).where(BatchJob.id == job_id))
-		job = result.scalars().first()
-		if job is None:
+		"""Atomically increment batch progress counters."""
+		statement = (
+			update(BatchJob)
+			.where(BatchJob.id == job_id)
+			.values(
+				processed_logs=BatchJob.processed_logs + 1,
+				failed_logs=BatchJob.failed_logs + (0 if success else 1),
+			)
+		)
+		result = await self.session.execute(statement)
+		if result.rowcount != 1:
 			raise ValueError("Batch job not found.")
-
-		job.processed_logs += 1
-		if not success:
-			job.failed_logs += 1
-
 		await self.session.commit()
 
 	async def get_by_id(self, job_id: UUID) -> BatchJob | None:
 		"""Retrieve a batch job by ID."""
 		result = await self.session.execute(select(BatchJob).where(BatchJob.id == job_id))
 		return result.scalars().first()
-
-
-class ModelRegistryRepository:
-	"""Repository for model registry operations."""
-
-	def __init__(self, session: AsyncSession) -> None:
-		"""Initialize repository with an async session."""
-		self.session = session
-
-	async def register_model(self, model_data: dict[str, Any]) -> ModelRegistry:
-		"""Register a trained model with its metadata."""
-		model = ModelRegistry(**model_data)
-		self.session.add(model)
-		await self.session.commit()
-		await self.session.refresh(model)
-		return model
-
-	async def get_active_model(self) -> ModelRegistry | None:
-		"""Return the currently active model, if any."""
-		result = await self.session.execute(
-			select(ModelRegistry).where(ModelRegistry.is_active.is_(True))
-		)
-		return result.scalars().first()
-
-	async def set_active(self, model_id: UUID) -> None:
-		"""Set a model as active and deactivate all others."""
-		await self.session.execute(update(ModelRegistry).values(is_active=False))
-		await self.session.execute(
-			update(ModelRegistry).where(ModelRegistry.id == model_id).values(is_active=True)
-		)
-		await self.session.commit()

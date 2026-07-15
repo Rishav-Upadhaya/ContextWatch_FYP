@@ -143,9 +143,8 @@ def apply_lora_to_bert(
 	replaced_count = 0
 	targets: list[Tuple[str, nn.Linear]] = []
 
-	# Collect first so we can safely replace without mutating during iteration.
 	for name, module in model.named_modules():
-		if isinstance(module, nn.Linear) and any(target in name for target in target_modules):
+		if isinstance(module, nn.Linear) and name.rsplit(".", 1)[-1] in target_modules:
 			targets.append((name, module))
 
 	for name, linear_module in targets:
@@ -200,7 +199,7 @@ def load_lora_weights(model: nn.Module, path: str, device: str = "cpu") -> nn.Mo
 	"""
 	Load LoRA adapter weights into a model that already has LoRA layers.
 	"""
-	state = torch.load(path, map_location=device)
+	state = torch.load(path, map_location=device, weights_only=True)
 	missing: list[str] = []
 	unexpected: list[str] = []
 

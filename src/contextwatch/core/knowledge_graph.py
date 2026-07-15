@@ -79,6 +79,9 @@ class KnowledgeGraphBuilder:
 
                 ts_value = timestamp.isoformat() if timestamp else datetime.utcnow().isoformat()
 
+                # Session node + Log node + CONTAINS edge in a single round-trip.
+                # (Previously three sequential statements → an avoidable N+1 under
+                # concurrent batch load. The resulting graph is identical.)
                 await session.run(
                     """
                     MERGE (s:Session {id: $session_id})
@@ -86,38 +89,22 @@ class KnowledgeGraphBuilder:
                                   s.source_system = $source_system,
                                   s.first_seen = $ts
                     ON MATCH SET  s.last_seen = $ts
-                    """,
-                    session_id=session_id,
-                    protocol=source_system,
-                    source_system=source_system,
-                    ts=ts_value,
-                )
-
-                await session.run(
-                    """
                     MERGE (l:Log {id: $log_id})
                     SET l.anomaly_class = $anomaly_class,
                         l.confidence = $confidence,
                         l.normalized_text = $normalized_text,
                         l.source_system = $source_system,
                         l.timestamp = $ts
+                    MERGE (s)-[:CONTAINS]->(l)
                     """,
+                    session_id=session_id,
+                    protocol=source_system,
+                    source_system=source_system,
                     log_id=pg_log_id,
                     anomaly_class=anomaly_class,
                     confidence=confidence,
                     normalized_text=normalized_text[:300],
-                    source_system=source_system,
                     ts=ts_value,
-                )
-
-                await session.run(
-                    """
-                    MATCH (s:Session {id: $session_id})
-                    MATCH (l:Log {id: $log_id})
-                    MERGE (s)-[:CONTAINS]->(l)
-                    """,
-                    session_id=session_id,
-                    log_id=pg_log_id,
                 )
 
                 if previous_log_id:

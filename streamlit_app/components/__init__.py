@@ -1,4 +1,4 @@
-"""Reusable Streamlit components."""
+"""Shared Streamlit API client, result cards, and dashboard chart helpers."""
 
 from streamlit_app.components.api_client import APIClient, api
 from streamlit_app.components.charts import (

@@ -17,7 +17,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['LogNormalizer', 'NormalizationError', 'parse_log_payload']
+__all__ = ['LogNormalizer', 'NormalizationError', 'extract_session_id', 'parse_log_payload']
 
 
 class NormalizationError(Exception):
@@ -26,11 +26,7 @@ class NormalizationError(Exception):
 
 
 def parse_log_payload(raw_log: Any) -> dict:
-	"""Parse a raw log payload into a dict, tolerating trailing extra data.
-
-	This accepts already-parsed dicts, clean JSON strings, and JSON strings
-	with trailing content such as concatenated records or debug suffixes.
-	"""
+	"""Parse one complete JSON object or return an already-parsed object."""
 	if isinstance(raw_log, dict):
 		return raw_log
 
@@ -43,27 +39,30 @@ def parse_log_payload(raw_log: Any) -> dict:
 
 	try:
 		parsed = json.loads(text)
-	except json.JSONDecodeError:
-		decoder = json.JSONDecoder()
-		start_index = None
-		for candidate in (text.find('{'), text.find('[')):
-			if candidate != -1 and (start_index is None or candidate < start_index):
-				start_index = candidate
-		if start_index is None:
-			raise NormalizationError("Invalid JSON string: no JSON object found")
-		try:
-			parsed, end_index = decoder.raw_decode(text[start_index:])
-		except json.JSONDecodeError as exc:
-			raise NormalizationError(f"Invalid JSON string: {exc}") from exc
-		if start_index > 0:
-			logger.warning("Ignoring leading non-JSON text before raw log payload.")
-		if text[start_index + end_index :].strip():
-			logger.warning("Ignoring trailing extra data after JSON payload.")
+	except json.JSONDecodeError as exc:
+		raise NormalizationError(f"Invalid JSON string: {exc}") from exc
 
 	if not isinstance(parsed, dict):
 		raise NormalizationError(f"Log must decode to a JSON object, got: {type(parsed).__name__}")
 
 	return parsed
+
+
+def extract_session_id(log: dict[str, Any]) -> str | None:
+	"""Return the protocol session identifier without inventing a shared fallback."""
+	for key in ('session_id', 'sessionId', 'session'):
+		value = log.get(key)
+		if isinstance(value, str) and value.strip():
+			return value.strip()
+	if isinstance(log.get('session'), dict):
+		value = log['session'].get('id')
+		if isinstance(value, str) and value.strip():
+			return value.strip()
+	if isinstance(log.get('task'), dict):
+		value = log['task'].get('sessionId')
+		if isinstance(value, str) and value.strip():
+			return value.strip()
+	return None
 
 
 # ── MCP JSON-RPC 2.0 Error Codes ──────────────────────────────────────────────
@@ -432,20 +431,7 @@ class LogNormalizer:
 
 	def _get_session(self, log: dict) -> str:
 		"""Extract session ID from any log format."""
-		# Try direct field
-		for key in ['session_id', 'sessionId', 'session']:
-			val = log.get(key)
-			if val and isinstance(val, str):
-				return val[:20]
-		# Try session sub-object
-		session_obj = log.get('session', {})
-		if isinstance(session_obj, dict):
-			return session_obj.get('id', 'unknown')[:20]
-		# Try task.sessionId
-		task = log.get('task', {})
-		if isinstance(task, dict) and 'sessionId' in task:
-			return task['sessionId'][:20]
-		return 'unknown'
+		return (extract_session_id(log) or 'unknown')[:20]
 
 	def _get_status(self, log: dict) -> str:
 		"""Extract status from any MCP log."""

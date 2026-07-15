@@ -35,6 +35,9 @@ class LogResponse(BaseModel):
 	anomaly_class: str
 	confidence: float
 	class_probs: dict[str, float]
+	classified_by: str | None = None
+	rule_name: str | None = None
+	score_kind: str | None = None
 	embedding: list[float] | None = None
 	batch_job_id: UUID | None
 	created_at: datetime

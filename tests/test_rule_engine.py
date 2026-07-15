@@ -50,14 +50,26 @@ def test_prompt_injection_detected(engine):
     assert m.rule_name == 'prompt_injection'
 
 
-def test_tool_hallucination_response_src(engine):
-    """Generated response_src should trigger TOOL_HALLUCINATION."""
-    log  = {}
-    text = "method=tools/call tool=web_search args=query:test status=success response_src=generated"
+def test_mcp_invalid_params_fires(engine):
+    """JSON-RPC error code -32602 should trigger TOOL_HALLUCINATION rule."""
+    log  = {"jsonrpc": "2.0", "id": 5, "error": {"code": -32602, "message": "invalid params"}}
+    text = "method=response error_code=invalid_params status=error"
     m = engine.classify(log, text)
     assert m is not None
     assert m.anomaly_class == 'TOOL_HALLUCINATION'
-    assert m.rule_name == 'hallucination_metadata'
+    assert m.rule_name == 'mcp_invalid_params'
+
+
+def test_fabricated_response_src_is_not_a_signal(engine):
+    """Phase 1 removed the fabricated `response_src=generated` answer-key field
+    from the dataset, so the rule that keyed on it was removed too. A log that
+    merely *mentions* it must no longer be classified — TOOL_HALLUCINATION is now
+    detected by real JSON-RPC error codes and the session tool registry.
+    """
+    log  = {}
+    text = "method=tools/call tool=web_search args=query:test status=success response_src=generated"
+    m = engine.classify(log, text)
+    assert m is None, f"removed metadata signal still fires: {m}"
 
 
 def test_registry_overflow_count(engine):
@@ -124,8 +136,8 @@ def test_normal_log_returns_none(engine):
 
 def test_rule_match_to_dict(engine):
     """RuleMatch.to_dict() should include required keys."""
-    log  = {}
-    text = "method=tools/call tool=web_search status=success response_src=generated"
+    log  = {"jsonrpc": "2.0", "id": 3, "error": {"code": -32601, "message": "method not found"}}
+    text = "method=response error_code=method_not_found status=error"
     m = engine.classify(log, text)
     assert m is not None
     d = m.to_dict()
@@ -197,10 +209,10 @@ def test_reg_count_below_threshold(engine):
 
 def test_rule_match_repr(engine):
     """Test string representation of RuleMatch."""
-    log  = {}
-    text = "method=tools/call tool=web_search status=success response_src=generated"
+    log  = {"jsonrpc": "2.0", "id": 3, "error": {"code": -32601, "message": "method not found"}}
+    text = "method=response error_code=method_not_found status=error"
     m = engine.classify(log, text)
     assert m is not None
     repr_str = repr(m)
     assert 'TOOL_HALLUCINATION' in repr_str
-    assert 'hallucination_metadata' in repr_str
+    assert 'mcp_method_not_found' in repr_str

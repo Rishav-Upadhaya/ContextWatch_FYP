@@ -285,15 +285,13 @@ def test_json_string_input_works(norm: LogNormalizer) -> None:
 	assert s1 == s2
 
 
-def test_json_string_with_trailing_extra_data_works(norm: LogNormalizer) -> None:
-	"""Strings with trailing extra data should still parse the first JSON object."""
+def test_json_string_with_trailing_extra_data_is_rejected(norm: LogNormalizer) -> None:
 	log = {
 		'jsonrpc': '2.0', 'method': 'tools/call',
 		'params': {'name': 'search', 'arguments': {'query': 'test'}}, 'id': 'r1'
 	}
 	raw = json.dumps(log) + ' extra data'
-	parsed = parse_log_payload(raw)
-	assert parsed == log
-	text, source = norm.normalize(raw)
-	assert source == 'MCP'
-	assert 'method=tools/call' in text
+	with pytest.raises(NormalizationError):
+		parse_log_payload(raw)
+	with pytest.raises(NormalizationError):
+		norm.normalize(raw)

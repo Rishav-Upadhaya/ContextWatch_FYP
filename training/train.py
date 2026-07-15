@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
+import random
+import subprocess
 from pathlib import Path
 
 import torch
@@ -60,16 +63,43 @@ def parse_args() -> argparse.Namespace:
 	parser.add_argument("--max-len", type=int, default=128)
 	parser.add_argument("--patience", type=int, default=3)
 	parser.add_argument("--warmup-steps", type=int, default=100)
+	parser.add_argument("--seed", type=int, default=42)
 	return parser.parse_args()
+
+
+def _sha256(path: Path) -> str:
+	digest = hashlib.sha256()
+	with path.open("rb") as handle:
+		for chunk in iter(lambda: handle.read(1 << 20), b""):
+			digest.update(chunk)
+	return digest.hexdigest()
+
+
+def _set_seed(seed: int) -> None:
+	random.seed(seed)
+	torch.manual_seed(seed)
+	if torch.cuda.is_available():
+		torch.cuda.manual_seed_all(seed)
+		torch.backends.cudnn.deterministic = True
+		torch.backends.cudnn.benchmark = False
 
 
 def main() -> None:
 	"""Run end-to-end training and save adapter + logs + config."""
 	args = parse_args()
+	_set_seed(args.seed)
 	device = get_device()
 
 	config = vars(args)
 	config["device"] = device
+	config["dataset_sha256"] = {
+		path.name: _sha256(path)
+		for path in sorted(Path(args.data_dir).glob("*.jsonl"))
+	}
+	try:
+		config["git_revision"] = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+	except (OSError, subprocess.CalledProcessError):
+		config["git_revision"] = None
 	Path(args.output_dir).mkdir(parents=True, exist_ok=True)
 	with open(f"{args.output_dir}/training_config.json", "w", encoding="utf-8") as handle:
 		json.dump(config, handle, indent=2)

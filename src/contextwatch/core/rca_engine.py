@@ -51,6 +51,8 @@ EDGE_COLORS = {
 
 @dataclass
 class RCAResult:
+    """Serializable RCA findings and the focused Neo4j neighbourhood for one log."""
+
     log_id: str
     anomaly_class: str
     findings: list[str] = field(default_factory=list)
@@ -87,9 +89,7 @@ class RCAEngine:
     """
 
     async def analyze(self, log_id: str) -> RCAResult:
-        """
-        Entry point. Detects anomaly class, dispatches to class-specific analyzer.
-        """
+        """Load ``log_id`` from Neo4j and run the analyzer for its anomaly class."""
         async with get_graph_session() as session:
             if session is None:
                 return RCAResult(
@@ -489,7 +489,7 @@ class RCAEngine:
 
         anomaly_siblings = [s for s in siblings if s.get('anomaly_class') != 'NORMAL']
 
-        findings = [f"This log is NORMAL — no anomaly detected."]
+        findings = ["This log is NORMAL — no anomaly detected."]
         findings.append(
             f"Part of session '{sess.get('id','unknown')}' with {total+1} total log(s)."
         )

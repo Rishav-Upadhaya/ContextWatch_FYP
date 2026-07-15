@@ -34,6 +34,7 @@ class BatchJobResponse(BaseModel):
 	processed_logs: int
 	failed_logs: int
 	status: str
+	error_summary: str | None = None
 	started_at: datetime
 	completed_at: datetime | None
 

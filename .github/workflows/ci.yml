@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Set up Python
+        run: uv python install 3.11
+
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev
+
+      - name: Lint
+        run: uv run ruff check alembic src training evaluation tests streamlit_app
+
+      - name: Generate synthetic regression dataset
+        run: uv run python training/generate_dataset.py
+
+      - name: Dataset integrity tests
+        run: uv run pytest tests/test_dataset_quality.py -q
+
+      - name: Unit + API test suite (excludes Docker integration)
+        run: uv run pytest -m "not integration" -q

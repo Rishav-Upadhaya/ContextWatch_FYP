@@ -36,14 +36,21 @@ env/
 *.suo
 .claude
 
-# Environment variables
+# Environment variables (.env.example IS committed as the template)
 .env
 .env.local
 .env.*.local
-.env.example
+
+# OS cruft
+.DS_Store
 
 # Artifacts
 artifacts/models/*.pt
+artifacts/models/*.pkl
+artifacts/models/training_*.json
+artifacts/reports/
+graphify-out
+outputs/
 
 # Testing
 .pytest_cache/
@@ -60,8 +67,5 @@ htmlcov/
 *.log
 
 docs
-TODO.md
-
-src/contextwatch-egg-info
 
 data/

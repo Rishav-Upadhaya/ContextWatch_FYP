@@ -11,14 +11,17 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from contextwatch.api.schemas.log import LogInput, LogResponse
+from contextwatch.api.security import require_api_key
 from contextwatch.core.classifier import ClassifierNotReadyError, ClassifierService, get_classifier
-from contextwatch.core.normalizer import NormalizationError, parse_log_payload
+from contextwatch.core.config import settings
+from contextwatch.core.normalizer import NormalizationError, extract_session_id, parse_log_payload
 from contextwatch.db.repository import BatchJobRepository, LogRepository
 from contextwatch.db.session import get_db
 
@@ -28,12 +31,26 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/logs", tags=["Logs"])
 
 
+def _stored_raw_log(raw_log: dict) -> dict:
+	if settings.STORE_RAW_LOGS:
+		return raw_log
+	params = raw_log.get("params") if isinstance(raw_log.get("params"), dict) else {}
+	return {
+		"redacted": True,
+		"jsonrpc": raw_log.get("jsonrpc"),
+		"method": raw_log.get("method"),
+		"params": {"name": params.get("name")} if params.get("name") else {},
+		"session_id": extract_session_id(raw_log),
+	}
+
+
 @router.post("/single", status_code=201)
 async def classify_single(
 	body: LogInput,
 	background_tasks: BackgroundTasks,
 	db: AsyncSession = Depends(get_db),
 	classifier: ClassifierService = Depends(get_classifier),
+	_: None = Depends(require_api_key),
 ) -> JSONResponse:
 	"""
 	Classify a single MCP or A2A log.
@@ -56,26 +73,30 @@ async def classify_single(
 	log_repo = LogRepository(db)
 	log = await log_repo.create(
 		{
-			"raw_log": body.raw_log,
+			"raw_log": _stored_raw_log(body.raw_log),
 			"normalized_text": result["normalized_text"],
 			"source_system": result["source_system"],
-			"session_id": body.raw_log.get("session_id") or body.session_id,
+			"session_id": extract_session_id(body.raw_log) or body.session_id,
 			"log_timestamp": body.log_timestamp,
 			"embedding": result["embedding"],
 			"anomaly_class": result["anomaly_class"],
 			"confidence": result["confidence"],
 			"class_probs": result["class_probs"],
+			"classified_by": result.get("classified_by"),
+			"rule_name": result.get("rule_name"),
+			"score_kind": result.get("score_kind"),
 			"batch_job_id": None,
 		}
 	)
-	session_id = body.raw_log.get("session_id") or body.session_id or "unknown"
-	background_tasks.add_task(
-		classifier.classify_and_persist,
-		raw_log=body.raw_log,
-		pg_log_id=str(log.id),
-		session_id=session_id,
-		timestamp=log.log_timestamp,
-	)
+	session_id = extract_session_id(body.raw_log) or body.session_id
+	if session_id:
+		background_tasks.add_task(
+			classifier.classify_and_persist,
+			pg_log_id=str(log.id),
+			session_id=session_id,
+			result=result,
+			timestamp=log.log_timestamp,
+		)
 
 	return JSONResponse(
 		status_code=201,
@@ -93,6 +114,7 @@ async def classify_batch(
 	file: UploadFile = File(...),
 	db: AsyncSession = Depends(get_db),
 	classifier: ClassifierService = Depends(get_classifier),
+	_: None = Depends(require_api_key),
 ) -> JSONResponse:
 	"""
 	Upload a JSONL file for batch classification.
@@ -109,8 +131,15 @@ async def classify_batch(
 			content={"success": False, "data": None, "error": "File must be .jsonl"},
 		)
 
-	content = await file.read()
-	lines = [line.strip() for line in content.decode("utf-8").splitlines() if line.strip()]
+	content = await file.read(settings.MAX_UPLOAD_BYTES + 1)
+	if len(content) > settings.MAX_UPLOAD_BYTES:
+		raise HTTPException(status_code=413, detail="Batch file exceeds MAX_UPLOAD_BYTES")
+	try:
+		lines = [line.strip() for line in content.decode("utf-8").splitlines() if line.strip()]
+	except UnicodeDecodeError as exc:
+		raise HTTPException(status_code=422, detail="Batch file must be UTF-8 JSONL") from exc
+	if not lines:
+		raise HTTPException(status_code=422, detail="Batch file contains no JSON records")
 
 	job_repo = BatchJobRepository(db)
 	job = await job_repo.create(file_name=file.filename, total_logs=len(lines))
@@ -142,38 +171,48 @@ async def _process_batch(
 		job_repo = BatchJobRepository(session)
 		log_repo = LogRepository(session)
 
-		await job_repo.update_status(job_id, "RUNNING")
-
-		for line in lines:
+		try:
+			await job_repo.update_status(job_id, "RUNNING")
+			for line in lines:
+				try:
+					raw_log = parse_log_payload(line)
+					result = classifier.classify(raw_log)
+					log = await log_repo.create(
+						{
+							"raw_log": _stored_raw_log(raw_log),
+							"normalized_text": result["normalized_text"],
+							"source_system": result["source_system"],
+							"session_id": extract_session_id(raw_log),
+							"log_timestamp": None,
+							"embedding": result["embedding"],
+							"anomaly_class": result["anomaly_class"],
+							"confidence": result["confidence"],
+							"class_probs": result["class_probs"],
+							"classified_by": result.get("classified_by"),
+							"rule_name": result.get("rule_name"),
+							"score_kind": result.get("score_kind"),
+							"batch_job_id": job_id,
+						}
+					)
+					session_id = extract_session_id(raw_log)
+					if session_id:
+						await classifier.classify_and_persist(
+							pg_log_id=str(log.id), session_id=session_id, result=result,
+							timestamp=log.log_timestamp,
+						)
+					await job_repo.increment_processed(job_id, success=True)
+				except Exception:
+					logger.warning("Batch job %s: failed to process one record", job_id, exc_info=True)
+					await job_repo.increment_processed(job_id, success=False)
+			await job_repo.update_status(job_id, "DONE", completed_at=datetime.now(UTC))
+		except Exception as exc:
+			logger.exception("Batch job %s aborted", job_id)
 			try:
-				raw_log = parse_log_payload(line)
-				result = classifier.classify(raw_log)
-				log = await log_repo.create(
-					{
-						"raw_log": raw_log,
-						"normalized_text": result["normalized_text"],
-						"source_system": result["source_system"],
-						"session_id": raw_log.get("session_id"),
-						"log_timestamp": None,
-						"embedding": result["embedding"],
-						"anomaly_class": result["anomaly_class"],
-						"confidence": result["confidence"],
-						"class_probs": result["class_probs"],
-						"batch_job_id": job_id,
-					}
+				await job_repo.update_status(
+					job_id, "FAILED", completed_at=datetime.now(UTC), error_summary=str(exc)[:1000]
 				)
-				await classifier.classify_and_persist(
-					raw_log=raw_log,
-					pg_log_id=str(log.id),
-					session_id=raw_log.get("session_id") or "unknown",
-					timestamp=log.log_timestamp,
-				)
-				await job_repo.increment_processed(job_id, success=True)
-			except Exception as e:
-				logger.warning(f"Batch job {job_id}: failed to process line — {e}")
-				await job_repo.increment_processed(job_id, success=False)
-
-		await job_repo.update_status(job_id, "DONE")
+			except Exception:
+				logger.exception("Unable to record failure for batch job %s", job_id)
 
 
 @router.get("/{log_id}")
