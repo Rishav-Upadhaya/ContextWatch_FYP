@@ -19,8 +19,8 @@ curl -Ls https://astral.sh/uv/install.sh | sh
 4. Run migrations.
 
 ```bash
-git clone https://github.com/<your-username>/contextwatch_fyp.git
-cd contextwatch_fyp
+git clone https://github.com/Rishav-Upadhaya/ContextWatch.git
+cd ContextWatch
 # ContextWatch
 
 AI-powered anomaly detection for MCP and A2A protocol logs.
